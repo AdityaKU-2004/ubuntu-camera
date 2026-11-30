@@ -145,6 +145,10 @@ To protect user privacy and system security, the Electron architecture adheres t
 ### Directory Tree
 
 ```text
+├── .github/
+│   └── workflows/
+│       └── release-linux.yml         # 🚀 Automated Linux .deb Release CI/CD Pipeline
+│
 ├── assets/                           # 🎨 Application Assets & Icons
 │   └── Icon.png                      # High-resolution desktop application icon
 │
@@ -283,13 +287,15 @@ Creates a native `.deb` package integrated with the `dpkg` and `apt` package man
 ```bash
 npm run package:deb
 ```
-*Output will be generated in `/release/camera-recorder_1.0.0_amd64.deb`.*
+*Output will be generated in `release/Camera-Recorder-1.0.0-amd64.deb`.*
 
-Install with `dpkg`:
+Install with `apt` or `dpkg`:
 ```bash
-sudo dpkg -i "release/camera-recorder_1.0.0_amd64.deb"
-sudo apt-get install -f # Fix any missing system dependencies
+sudo apt install ./release/Camera-Recorder-1.0.0-amd64.deb
 ```
+
+### Automated GitHub Releases (CI/CD)
+Publishing a GitHub Release (e.g. tag `v1.1.0`) or pushing a semantic version tag (`v*.*.*`) triggers `.github/workflows/release-linux.yml`, which automatically builds, validates (`dpkg-deb --info` & `dpkg-deb --contents`), and attaches `Camera-Recorder-<version>-amd64.deb` to the GitHub Release.
 
 ### Desktop Launcher Integration (`.desktop`)
 

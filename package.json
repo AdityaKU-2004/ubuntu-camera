@@ -2,6 +2,10 @@
   "name": "camera-recorder",
   "private": true,
   "version": "1.0.0",
+  "description": "Desktop-grade Camera & Audio Recording Studio for Ubuntu Linux with live optical preview, VU metering, still capture, and capture library.",
+  "homepage": "https://github.com/camera-recorder/camera-recorder",
+  "license": "MIT",
+  "desktopName": "camera-recorder.desktop",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -37,7 +41,13 @@
         "deb"
       ],
       "category": "AudioVideo",
-      "maintainer": "Ubuntu Desktop Team <support@camerarecorder.desktop>"
+      "maintainer": "Ubuntu Desktop Team <support@camerarecorder.desktop>",
+      "syncDesktopName": true
+    },
+    "deb": {
+      "artifactName": "Camera-Recorder-${version}-${arch}.${ext}",
+      "packageCategory": "video",
+      "priority": "optional"
     }
   },
   "dependencies": {
