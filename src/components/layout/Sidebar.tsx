@@ -47,7 +47,7 @@ export const Sidebar: React.FC = () => {
         <div className="p-4 border-b border-[#1a2029] flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg overflow-hidden bg-gradient-to-br from-[#e95420] to-[#c73e10] flex items-center justify-center shadow-md shadow-orange-950/40 text-white shrink-0">
             <img
-              src="/icon.png"
+              src="./icon.png"
               alt="Camera Recorder Icon"
               className="w-full h-full object-cover"
               referrerPolicy="no-referrer"

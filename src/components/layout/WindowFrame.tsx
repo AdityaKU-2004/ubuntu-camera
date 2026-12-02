@@ -23,7 +23,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ children }) => {
         <div className="flex items-center gap-2.5">
           <div className="w-4 h-4 rounded-sm overflow-hidden bg-[#e95420] flex items-center justify-center text-white shrink-0">
             <img
-              src="/icon.png"
+              src="./icon.png"
               alt="Icon"
               className="w-full h-full object-cover"
               referrerPolicy="no-referrer"

@@ -150,7 +150,13 @@ To protect user privacy and system security, the Electron architecture adheres t
 │       └── release-linux.yml         # 🚀 Automated Linux .deb Release CI/CD Pipeline
 │
 ├── assets/                           # 🎨 Application Assets & Icons
-│   └── Icon.png                      # High-resolution desktop application icon
+│   └── Icon.png                      # High-resolution source application icon
+│
+├── build/
+│   └── icons/                        # 🖼️ Standard Linux hicolor PNG icon set (16x16..512x512)
+│
+├── shared/
+│   └── devServerConfig.ts            # 🔗 Centralized Vite dev server host/port config
 │
 ├── electron/                         # 🖥️ Native Electron Main Process
 │   ├── main.ts                       # Main process entry & window manager
@@ -247,7 +253,7 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) in your browser. All recordings will be stored securely in browser IndexedDB.
 
 #### 2. Electron Desktop Dev Mode
-Compiles the Electron TypeScript main & preload bundles and launches the native Ubuntu desktop window:
+Compiles the Electron main & preload bundles, starts Vite on `http://127.0.0.1:5173`, waits until ready, and launches the native Ubuntu desktop window (automatically terminating Vite when Electron closes):
 ```bash
 npm run electron:dev
 ```

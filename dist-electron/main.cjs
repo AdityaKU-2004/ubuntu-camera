@@ -586,9 +586,18 @@ function registerWindowIpc() {
   logger.info("IPC", "Registered window control IPC handlers");
 }
 
+// shared/devServerConfig.ts
+var DEV_SERVER_HOST = "127.0.0.1";
+var DEV_SERVER_PORT = 5173;
+var VITE_DEV_SERVER_URL = `http://${DEV_SERVER_HOST}:${DEV_SERVER_PORT}`;
+
 // electron/main.ts
 var import_meta = {};
-var isDev = process.env.NODE_ENV !== "production" || !import_electron9.app.isPackaged;
+import_electron9.app.setName("Camera Recorder");
+if (process.platform === "linux" && typeof import_electron9.app.setDesktopName === "function") {
+  import_electron9.app.setDesktopName("camera-recorder.desktop");
+}
+var isDev = !import_electron9.app.isPackaged && process.env.NODE_ENV !== "production";
 var mainWindow = null;
 var getDirname = () => {
   if (typeof __dirname !== "undefined") {
@@ -682,7 +691,7 @@ function createApplicationMenu() {
         {
           label: "About Camera Recorder",
           click: () => {
-            import_electron9.dialog.showMessageBox(mainWindow, {
+            import_electron9.dialog.showMessageBox(mainWindow ?? void 0, {
               type: "info",
               title: "About Camera Recorder",
               message: "Ubuntu Camera & Audio Recorder",
@@ -706,31 +715,127 @@ Electron & React Desktop Application`,
   const menu = import_electron9.Menu.buildFromTemplate(template);
   import_electron9.Menu.setApplicationMenu(menu);
 }
+function resolveAppIcon() {
+  const appPath = import_electron9.app.getAppPath();
+  const baseDirs = [
+    appPath,
+    import_path3.default.join(currentDir, ".."),
+    process.resourcesPath || "",
+    process.cwd()
+  ].filter(Boolean);
+  const relativeIconPaths = [
+    import_path3.default.join("build", "icons", "512x512.png"),
+    import_path3.default.join("build", "icons", "icon.png"),
+    import_path3.default.join("build", "icons", "256x256.png"),
+    import_path3.default.join("assets", "Icon.png"),
+    import_path3.default.join("public", "icon.png")
+  ];
+  for (const baseDir of baseDirs) {
+    for (const relPath of relativeIconPaths) {
+      const candidate = import_path3.default.join(baseDir, relPath);
+      if (import_fs3.default.existsSync(candidate)) {
+        const image = import_electron9.nativeImage.createFromPath(candidate);
+        if (!image.isEmpty()) {
+          logger.info("Electron", `Resolved window icon: ${candidate}`);
+          return image;
+        }
+      }
+    }
+  }
+  logger.warn("Electron", "Could not resolve application icon from build/icons or assets.");
+  return void 0;
+}
+function escapeHtml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function showLoadErrorScreen(win, heading, details) {
+  if (win.isDestroyed()) return;
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Camera Recorder - Startup Error</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Ubuntu, sans-serif;
+      background: #0c0f14;
+      color: #e5e7eb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+    .card {
+      max-width: 620px;
+      width: 100%;
+      background: #141922;
+      border: 1px solid #2b3445;
+      border-radius: 12px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fca5a5;
+      background: rgba(127, 29, 29, 0.35);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 6px;
+      padding: 4px 10px;
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 10px; font-size: 20px; color: #ffffff; }
+    pre {
+      background: #0b0e13;
+      border: 1px solid #232a37;
+      border-radius: 8px;
+      padding: 14px;
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #cbd5e1;
+      margin: 14px 0 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">Electron Startup Error</div>
+    <h1>${escapeHtml(heading)}</h1>
+    <pre>${escapeHtml(details)}</pre>
+  </div>
+</body>
+</html>`;
+  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch((err) => {
+    logger.error("Electron", `Failed to display fallback error screen: ${err}`);
+  });
+  if (!win.isVisible()) {
+    win.show();
+  }
+}
 async function createWindow() {
-  logger.info("Electron", "Creating BrowserWindow");
+  logger.info("Electron", `Creating BrowserWindow (mode: ${isDev ? "development" : "production"}, packaged: ${import_electron9.app.isPackaged})`);
   const preloadCandidates = [
     import_path3.default.join(currentDir, "preload.cjs"),
     import_path3.default.join(currentDir, "preload.js"),
-    import_path3.default.join(process.cwd(), "dist-electron", "preload.cjs"),
-    import_path3.default.join(process.cwd(), "dist-electron", "preload.js")
+    import_path3.default.join(import_electron9.app.getAppPath(), "dist-electron", "preload.cjs"),
+    import_path3.default.join(process.cwd(), "dist-electron", "preload.cjs")
   ];
   const preloadPath = preloadCandidates.find((p) => import_fs3.default.existsSync(p)) || import_path3.default.join(currentDir, "preload.cjs");
-  const appRoot = isDev ? process.cwd() : import_path3.default.join(currentDir, "..");
-  const iconCandidates = [
-    import_path3.default.join(appRoot, "assets", "Icon.png"),
-    import_path3.default.join(appRoot, "assets", "icon.png"),
-    import_path3.default.join(process.cwd(), "assets", "Icon.png"),
-    import_path3.default.join(process.cwd(), "public", "icon.png")
-  ];
-  const resolvedIconPath = iconCandidates.find((p) => import_fs3.default.existsSync(p));
-  const appIcon = resolvedIconPath ? import_electron9.nativeImage.createFromPath(resolvedIconPath) : void 0;
+  logger.info("Electron", `Using preload script: ${preloadPath}`);
+  const appIcon = resolveAppIcon();
   const win = new import_electron9.BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: "#0c0f14",
-    title: "Ubuntu Camera & Audio Recorder",
+    title: "Camera Recorder",
     icon: appIcon,
     show: false,
     // Show once ready-to-show to prevent white flash
@@ -743,8 +848,10 @@ async function createWindow() {
     }
   });
   win.once("ready-to-show", () => {
-    win.show();
-    logger.info("Electron", "Main window created and displayed");
+    if (!win.isDestroyed()) {
+      win.show();
+      logger.info("Electron", "Main window created and displayed");
+    }
   });
   win.on("closed", () => {
     logger.info("Electron", "Main window closed event received.");
@@ -754,29 +861,81 @@ async function createWindow() {
   win.webContents.on("render-process-gone", (_event, details) => {
     logger.error("Electron", `Renderer process crashed: ${details.reason} (exitCode: ${details.exitCode})`);
   });
+  let devLoadExhausted = false;
+  win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) {
+      return;
+    }
+    logger.error("Electron", `Main frame failed to load (${errorCode}): ${errorDescription} [${validatedURL}]`);
+    if (!isDev || devLoadExhausted) {
+      showLoadErrorScreen(
+        win,
+        "Application Failed to Load",
+        `Target: ${validatedURL}
+Error (${errorCode}): ${errorDescription}`
+      );
+    }
+  });
   if (isDev) {
-    const devUrl = process.env.VITE_DEV_SERVER_URL || "http://localhost:5173";
+    const devUrl = process.env.VITE_DEV_SERVER_URL || VITE_DEV_SERVER_URL;
     logger.info("Electron", `Loading Vite development server: ${devUrl}`);
-    const loadDevServer = async (retries = 15) => {
+    const loadDevServer = async (attemptsLeft = 3) => {
+      if (win.isDestroyed()) return;
       try {
         await win.loadURL(devUrl);
-        logger.info("Electron", "Vite dev server loaded successfully");
+        logger.info("Electron", `Vite dev server loaded successfully: ${devUrl}`);
       } catch (err) {
-        if (retries > 0) {
-          logger.info("Electron", `Vite server not ready, retrying in 1s... (${retries} attempts left)`);
-          setTimeout(() => loadDevServer(retries - 1), 1e3);
-        } else {
-          logger.error("Electron", `Failed to load Vite dev server at ${devUrl}: ${err}`);
+        if (attemptsLeft > 0) {
+          logger.warn("Electron", `Vite server not ready at ${devUrl}, retrying in 500ms... (${attemptsLeft} attempts left)`);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          return loadDevServer(attemptsLeft - 1);
         }
+        devLoadExhausted = true;
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error("Electron", `Failed to load Vite dev server at ${devUrl}: ${message}`);
+        showLoadErrorScreen(
+          win,
+          "Vite Development Server Unavailable",
+          `Could not connect to ${devUrl}.
+
+${message}
+
+Start both Vite and Electron together using:
+  npm run electron:dev`
+        );
       }
     };
-    loadDevServer();
+    void loadDevServer();
   } else {
-    const indexPath = import_path3.default.join(currentDir, "../dist/index.html");
+    const prodCandidates = [
+      import_path3.default.join(currentDir, "../dist/index.html"),
+      import_path3.default.join(import_electron9.app.getAppPath(), "dist", "index.html")
+    ];
+    const indexPath = prodCandidates.find((p) => import_fs3.default.existsSync(p)) || prodCandidates[0];
     logger.info("Electron", `Loading production build: ${indexPath}`);
-    win.loadFile(indexPath).catch((err) => {
-      logger.error("Electron", `Failed to load production index.html: ${err}`);
-    });
+    if (!import_fs3.default.existsSync(indexPath)) {
+      const missingMsg = `Packaged React build not found at: ${indexPath}`;
+      logger.error("Electron", missingMsg);
+      showLoadErrorScreen(
+        win,
+        "Production Frontend Missing",
+        `${missingMsg}
+
+Run "npm run build" before launching or packaging Electron.`
+      );
+    } else {
+      win.loadFile(indexPath).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error("Electron", `Failed to load production index.html (${indexPath}): ${message}`);
+        showLoadErrorScreen(
+          win,
+          "Failed to Load Production Application",
+          `Path: ${indexPath}
+
+${message}`
+        );
+      });
+    }
   }
   return win;
 }

@@ -186,6 +186,11 @@ jobs:
             exit 1
           fi
 
+          if ! dpkg-deb --contents "$DEB_FILE" | grep -q "/usr/share/icons/hicolor/512x512/apps/camera-recorder.png"; then
+            echo "::error::Missing Ubuntu hicolor icon '/usr/share/icons/hicolor/512x512/apps/camera-recorder.png' in Debian package."
+            exit 1
+          fi
+
           DEB_FILENAME="$(basename "$DEB_FILE")"
           echo "deb_path=$DEB_FILE" >> "$GITHUB_OUTPUT"
           echo "deb_filename=$DEB_FILENAME" >> "$GITHUB_OUTPUT"
