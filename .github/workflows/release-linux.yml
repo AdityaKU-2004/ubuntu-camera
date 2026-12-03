@@ -31,10 +31,48 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dpkg fakeroot xz-utils
+          sudo apt-get install -y --no-install-recommends dpkg fakeroot xz-utils imagemagick
 
       - name: Install npm dependencies
         run: npm ci
+
+      - name: Generate and verify Linux application icons
+        run: |
+          set -euo pipefail
+          if [ ! -f "assets/Icon.png" ]; then
+            echo "::error::Master icon source missing: assets/Icon.png"
+            exit 1
+          fi
+
+          mkdir -p build/icons
+          npm run icons:generate
+
+          REQUIRED_ICONS=(
+            "build/icons/16x16.png"
+            "build/icons/24x24.png"
+            "build/icons/32x32.png"
+            "build/icons/48x48.png"
+            "build/icons/64x64.png"
+            "build/icons/128x128.png"
+            "build/icons/256x256.png"
+            "build/icons/512x512.png"
+            "build/icons/icon.png"
+          )
+
+          for icon_file in "${REQUIRED_ICONS[@]}"; do
+            if [ ! -f "$icon_file" ]; then
+              echo "::error::Generated Linux icon missing: $icon_file"
+              exit 1
+            fi
+            if ! file "$icon_file" | grep -q "PNG image data"; then
+              echo "::error::Icon file is not a valid PNG image: $icon_file"
+              file "$icon_file"
+              exit 1
+            fi
+          done
+
+          ls -lh build/icons/
+          file build/icons/*.png
 
       - name: Verify project structure and required scripts
         run: |
@@ -45,7 +83,15 @@ jobs:
             "vite.config.ts"
             "electron/main.ts"
             "electron/preload.ts"
+            "scripts/generate-icons.mjs"
             "assets/Icon.png"
+            "build/icons/16x16.png"
+            "build/icons/24x24.png"
+            "build/icons/32x32.png"
+            "build/icons/48x48.png"
+            "build/icons/64x64.png"
+            "build/icons/128x128.png"
+            "build/icons/256x256.png"
             "build/icons/512x512.png"
           )
 
@@ -59,7 +105,7 @@ jobs:
           node -e '
             const fs = require("fs");
             const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            const requiredScripts = ["lint", "build", "build:electron", "package:deb"];
+            const requiredScripts = ["icons:generate", "lint", "build", "build:electron", "package:deb"];
             for (const script of requiredScripts) {
               if (!pkg.scripts || !pkg.scripts[script]) {
                 console.error(`Missing required npm script in package.json: ${script}`);

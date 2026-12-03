@@ -156,6 +156,9 @@ To protect user privacy and system security, the Electron architecture adheres t
 ├── build/
 │   └── icons/                        # 🖼️ Standard Linux hicolor PNG icon set (16x16..512x512)
 │
+├── scripts/
+│   └── generate-icons.mjs            # 🛠️ Automated Linux hicolor icon set generator from assets/Icon.png
+│
 ├── shared/
 │   └── devServerConfig.ts            # 🔗 Centralized Vite dev server host/port config
 │
@@ -272,6 +275,9 @@ npm run lint
 The project includes pre-configured `electron-builder` targets optimized for Ubuntu and Debian-based Linux environments.
 
 ```bash
+# Generate Linux hicolor icon set (16x16 through 512x512) from assets/Icon.png
+npm run icons:generate
+
 # Full build of renderer and electron main processes
 npm run build
 ```
