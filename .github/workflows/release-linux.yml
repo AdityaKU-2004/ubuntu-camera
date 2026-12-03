@@ -3,122 +3,138 @@ name: Release Linux Debian Package
 on:
   release:
     types: [published]
-  push:
-    tags:
-      - 'v[0-9]*.[0-9]*.[0-9]*'
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-linux-${{ github.event.release.tag_name || github.ref_name }}
+  group: release-linux-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 jobs:
-  build-linux-deb:
+  release-linux-deb:
     name: Build & Release Linux (.deb amd64)
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
     steps:
-      - name: Deduplicate tag push vs published release
-        id: dedup
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "push" ]; then
-            # Wait briefly so simultaneous Release creation is visible via GitHub API
-            sleep 3
-            if gh release view "$REF_NAME" --json isDraft >/tmp/release-check.json 2>/dev/null; then
-              IS_DRAFT="$(jq -r '.isDraft' /tmp/release-check.json)"
-              if [ "$IS_DRAFT" = "false" ]; then
-                echo "Published GitHub Release already exists for tag '$REF_NAME'. Deferring to the primary 'release' event run."
-                echo "skip=true" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-            fi
-          fi
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-
       - name: Checkout repository
-        if: steps.dedup.outputs.skip != 'true'
         uses: actions/checkout@v4
 
       - name: Set up Node.js 22 LTS
-        if: steps.dedup.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install Linux build dependencies
-        if: steps.dedup.outputs.skip != 'true'
+      - name: Install Linux packaging dependencies
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dpkg fakeroot xz-utils
 
       - name: Install npm dependencies
-        if: steps.dedup.outputs.skip != 'true'
         run: npm ci
 
-      - name: Extract and validate release version
-        id: version
-        if: steps.dedup.outputs.skip != 'true'
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          REF_NAME: ${{ github.ref_name }}
+      - name: Verify project structure and required scripts
         run: |
           set -euo pipefail
-          RAW_TAG="${RELEASE_TAG:-$REF_NAME}"
-          if [ -z "$RAW_TAG" ]; then
-            echo "::error::Could not determine release tag from GitHub event context."
+          REQUIRED_FILES=(
+            "package.json"
+            "package-lock.json"
+            "vite.config.ts"
+            "electron/main.ts"
+            "electron/preload.ts"
+            "assets/Icon.png"
+            "build/icons/512x512.png"
+          )
+
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -e "$file" ]; then
+              echo "::error::Required project file or asset missing: $file"
+              exit 1
+            fi
+          done
+
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const requiredScripts = ["lint", "build", "build:electron", "package:deb"];
+            for (const script of requiredScripts) {
+              if (!pkg.scripts || !pkg.scripts[script]) {
+                console.error(`Missing required npm script in package.json: ${script}`);
+                process.exit(1);
+              }
+            }
+            if (!pkg.build || pkg.build.appId !== "com.camerarecorder.desktop") {
+              console.error("Invalid or missing build.appId in package.json");
+              process.exit(1);
+            }
+            console.log("Verified package.json scripts and electron-builder configuration.");
+          '
+
+      - name: Extract and apply release version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "::error::Missing github.event.release.tag_name in release event payload."
             exit 1
           fi
 
-          # Strip leading 'v' or 'V' prefix (e.g., v1.2.0 -> 1.2.0)
-          VERSION="${RAW_TAG#[vV]}"
+          # Strip leading 'v' or 'V' prefix (e.g., v1.0.0 -> 1.0.0)
+          VERSION="${RELEASE_TAG#[vV]}"
 
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::Invalid semantic version '$VERSION' extracted from tag '$RAW_TAG'. Expected format like v1.0.0."
+            echo "::error::Invalid semantic version '$VERSION' extracted from tag '$RELEASE_TAG'. Expected format like v1.0.0."
             exit 1
           fi
 
-          # Debian replaces '-' with '~' for prerelease sorting in control metadata
+          # Debian policy uses '~' before prerelease identifiers
           DEB_VERSION="${VERSION//-/\~}"
 
-          echo "tag=$RAW_TAG" >> "$GITHUB_OUTPUT"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "deb_version=$DEB_VERSION" >> "$GITHUB_OUTPUT"
 
-          echo "Resolved release tag: $RAW_TAG"
-          echo "Resolved package version: $VERSION (Debian control version: $DEB_VERSION)"
+          echo "Release tag: $RELEASE_TAG"
+          echo "Package version: $VERSION (Debian control version: $DEB_VERSION)"
 
-          # Apply version ephemerally in the CI workspace without modifying git history
+          # Update workspace package.json ephemerally for electron-builder without touching git history
           npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - name: Run TypeScript validation
-        if: steps.dedup.outputs.skip != 'true'
         run: npm run lint
 
-      - name: Build React/Vite application
-        if: steps.dedup.outputs.skip != 'true'
-        run: npx vite build
+      - name: Build React/Vite frontend
+        run: |
+          set -euo pipefail
+          npx vite build
+          if [ ! -f "dist/index.html" ]; then
+            echo "::error::React/Vite build did not produce dist/index.html."
+            exit 1
+          fi
+          if grep -q "localhost:5173\|127\.0\.0\.1:5173" dist/index.html; then
+            echo "::error::Production dist/index.html unexpectedly references a Vite dev server URL."
+            exit 1
+          fi
 
       - name: Build Electron application
-        if: steps.dedup.outputs.skip != 'true'
-        run: npm run build:electron
+        run: |
+          set -euo pipefail
+          npm run build:electron
+          if [ ! -f "dist-electron/main.cjs" ] || [ ! -f "dist-electron/preload.cjs" ]; then
+            echo "::error::Electron build failed to generate dist-electron/main.cjs and dist-electron/preload.cjs."
+            exit 1
+          fi
 
-      - name: Generate Debian (.deb) package
-        if: steps.dedup.outputs.skip != 'true'
+      - name: Package Linux Debian (.deb) installer
         run: npm run package:deb -- --x64
 
-      - name: Validate generated Debian package
+      - name: Locate and validate generated Debian package
         id: validate
-        if: steps.dedup.outputs.skip != 'true'
         env:
           EXPECTED_VERSION: ${{ steps.version.outputs.version }}
           EXPECTED_DEB_VERSION: ${{ steps.version.outputs.deb_version }}
@@ -127,14 +143,14 @@ jobs:
           DEB_FILE="$(find release -maxdepth 1 -type f -name '*.deb' | head -n 1 || true)"
 
           if [ -z "$DEB_FILE" ] || [ ! -f "$DEB_FILE" ]; then
-            echo "::error::No .deb package was generated in the 'release/' output directory."
+            echo "::error::No .deb file was generated in release/."
             ls -la release/ 2>/dev/null || true
             exit 1
           fi
 
-          EXPECTED_FILE="release/Camera-Recorder-${EXPECTED_VERSION}-amd64.deb"
+          EXPECTED_FILE="release/Camera-Recorder_${EXPECTED_VERSION}_amd64.deb"
           if [ "$DEB_FILE" != "$EXPECTED_FILE" ]; then
-            echo "::error::Generated package '$DEB_FILE' does not match expected filename '$EXPECTED_FILE'."
+            echo "::error::Generated .deb filename '$DEB_FILE' does not match expected '$EXPECTED_FILE'."
             ls -la release/
             exit 1
           fi
@@ -144,10 +160,10 @@ jobs:
             exit 1
           fi
 
-          echo "=== Package Control Information (dpkg-deb --info) ==="
+          echo "=== Debian Package Metadata (dpkg-deb --info) ==="
           dpkg-deb --info "$DEB_FILE"
 
-          echo "=== Package Contents (dpkg-deb --contents) ==="
+          echo "=== Debian Package Contents (dpkg-deb --contents) ==="
           dpkg-deb --contents "$DEB_FILE"
 
           PKG_NAME="$(dpkg-deb --field "$DEB_FILE" Package)"
@@ -156,57 +172,75 @@ jobs:
           PKG_DESC="$(dpkg-deb --field "$DEB_FILE" Description)"
 
           if [ "$PKG_NAME" != "camera-recorder" ]; then
-            echo "::error::Invalid Debian Package name: '$PKG_NAME' (expected 'camera-recorder')."
+            echo "::error::Unexpected Debian Package name '$PKG_NAME' (expected 'camera-recorder')."
             exit 1
           fi
 
           if [ "$PKG_ARCH" != "amd64" ]; then
-            echo "::error::Invalid Debian Architecture: '$PKG_ARCH' (expected 'amd64')."
+            echo "::error::Unexpected Debian Architecture '$PKG_ARCH' (expected 'amd64')."
             exit 1
           fi
 
           if [ "$PKG_VERSION" != "$EXPECTED_DEB_VERSION" ]; then
-            echo "::error::Debian Version '$PKG_VERSION' does not match expected version '$EXPECTED_DEB_VERSION'."
+            echo "::error::Debian Version '$PKG_VERSION' does not match release version '$EXPECTED_DEB_VERSION'."
             exit 1
           fi
 
           if [ -z "$PKG_DESC" ]; then
-            echo "::error::Debian Description metadata is empty."
+            echo "::error::Debian package Description field is missing."
             exit 1
           fi
 
-          CONTENTS_COUNT="$(dpkg-deb --contents "$DEB_FILE" | wc -l)"
-          if [ "$CONTENTS_COUNT" -lt 10 ]; then
-            echo "::error::Debian package archive appears incomplete or corrupted ($CONTENTS_COUNT entries)."
+          DEB_CONTENTS="$(dpkg-deb --contents "$DEB_FILE")"
+
+          if ! grep -q "/usr/share/applications/camera-recorder.desktop" <<< "$DEB_CONTENTS"; then
+            echo "::error::Missing desktop launcher entry '/usr/share/applications/camera-recorder.desktop' in .deb package."
             exit 1
           fi
 
-          if ! dpkg-deb --contents "$DEB_FILE" | grep -q "/usr/share/applications/camera-recorder.desktop"; then
-            echo "::error::Missing desktop entry '/usr/share/applications/camera-recorder.desktop' in Debian package."
+          if ! grep -q "/usr/share/icons/hicolor/512x512/apps/camera-recorder.png" <<< "$DEB_CONTENTS"; then
+            echo "::error::Missing application icon '/usr/share/icons/hicolor/512x512/apps/camera-recorder.png' in .deb package."
             exit 1
           fi
 
-          if ! dpkg-deb --contents "$DEB_FILE" | grep -q "/usr/share/icons/hicolor/512x512/apps/camera-recorder.png"; then
-            echo "::error::Missing Ubuntu hicolor icon '/usr/share/icons/hicolor/512x512/apps/camera-recorder.png' in Debian package."
+          if ! grep -q "/opt/Camera Recorder/camera-recorder" <<< "$DEB_CONTENTS"; then
+            echo "::error::Missing application executable '/opt/Camera Recorder/camera-recorder' in .deb package."
             exit 1
           fi
+
+          if ! grep -q "/opt/Camera Recorder/resources/app.asar" <<< "$DEB_CONTENTS"; then
+            echo "::error::Missing packaged Electron archive '/opt/Camera Recorder/resources/app.asar' in .deb package."
+            exit 1
+          fi
+
+          # Verify production React & Electron files inside app.asar
+          ASAR_CONTENTS="$(npx asar list release/linux-unpacked/resources/app.asar)"
+          for required_entry in "/dist/index.html" "/dist-electron/main.cjs" "/dist-electron/preload.cjs" "/build/icons/512x512.png"; do
+            if ! grep -q "$required_entry" <<< "$ASAR_CONTENTS"; then
+              echo "::error::Missing '$required_entry' inside packaged app.asar."
+              exit 1
+            fi
+          done
 
           DEB_FILENAME="$(basename "$DEB_FILE")"
+          DEB_SIZE_HUMAN="$(du -h "$DEB_FILE" | cut -f1)"
+          DEB_SIZE_BYTES="$(wc -c < "$DEB_FILE" | tr -d ' ')"
+
           echo "deb_path=$DEB_FILE" >> "$GITHUB_OUTPUT"
           echo "deb_filename=$DEB_FILENAME" >> "$GITHUB_OUTPUT"
-          echo "Validated Debian package successfully: $DEB_FILE (Package=$PKG_NAME, Version=$PKG_VERSION, Arch=$PKG_ARCH, Entries=$CONTENTS_COUNT)"
+          echo "deb_size=${DEB_SIZE_HUMAN} (${DEB_SIZE_BYTES} bytes)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload .deb package as GitHub Actions artifact
-        if: steps.dedup.outputs.skip != 'true'
+          echo "Debian package validation passed: $DEB_FILENAME ($DEB_SIZE_HUMAN, Package=$PKG_NAME, Version=$PKG_VERSION, Arch=$PKG_ARCH)"
+
+      - name: Upload Debian package as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Camera-Recorder-${{ steps.version.outputs.version }}-linux-amd64-deb
+          name: Camera-Recorder-Linux-DEB
           path: ${{ steps.validate.outputs.deb_path }}
           retention-days: 30
           if-no-files-found: error
 
-      - name: Upload .deb package to GitHub Release
-        if: steps.dedup.outputs.skip != 'true'
+      - name: Attach Debian package to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
@@ -215,28 +249,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Write release summary
-        if: steps.dedup.outputs.skip != 'true'
+      - name: Write GitHub Actions job summary
         env:
           VERSION: ${{ steps.version.outputs.version }}
           DEB_FILENAME: ${{ steps.validate.outputs.deb_filename }}
+          DEB_SIZE: ${{ steps.validate.outputs.deb_size }}
         run: |
           {
-            echo '```text'
-            echo '========================================'
-            echo '       CAMERA RECORDER RELEASE'
-            echo '========================================'
-            echo ''
-            echo "Version: ${VERSION}"
-            echo 'Platform: Ubuntu / Linux'
-            echo 'Architecture: x64 (amd64)'
-            echo 'Package: Debian (.deb)'
-            echo ''
-            echo 'Build Status: SUCCESS'
-            echo ''
-            echo 'Generated Files:'
-            echo "- ${DEB_FILENAME}"
-            echo ''
-            echo '========================================'
-            echo '```'
+            echo "## Camera Recorder – Linux Release"
+            echo ""
+            echo "| Field | Value |"
+            echo "|:---|:---|"
+            echo "| **Application Name** | Camera Recorder |"
+            echo "| **Release Version** | \`${VERSION}\` |"
+            echo "| **Platform** | Ubuntu / Linux |"
+            echo "| **Architecture** | \`x64 (amd64)\` |"
+            echo "| **Package Format** | Debian (\`.deb\`) |"
+            echo "| **Generated File** | \`${DEB_FILENAME}\` |"
+            echo "| **Package Size** | \`${DEB_SIZE}\` |"
+            echo "| **Build Status** | Successful |"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -293,15 +293,28 @@ Creates a native `.deb` package integrated with the `dpkg` and `apt` package man
 ```bash
 npm run package:deb
 ```
-*Output will be generated in `release/Camera-Recorder-1.0.0-amd64.deb`.*
+*Output will be generated in `release/Camera-Recorder_1.0.0_amd64.deb`.*
 
-Install with `apt` or `dpkg`:
+Install with `apt`:
 ```bash
-sudo apt install ./release/Camera-Recorder-1.0.0-amd64.deb
+sudo apt install ./Camera-Recorder_1.0.0_amd64.deb
 ```
 
 ### Automated GitHub Releases (CI/CD)
-Publishing a GitHub Release (e.g. tag `v1.1.0`) or pushing a semantic version tag (`v*.*.*`) triggers `.github/workflows/release-linux.yml`, which automatically builds, validates (`dpkg-deb --info` & `dpkg-deb --contents`), and attaches `Camera-Recorder-<version>-amd64.deb` to the GitHub Release.
+Publishing a GitHub Release automatically triggers `.github/workflows/release-linux.yml`, which builds the React + Electron application, generates the Linux `amd64` `.deb` installer, validates its metadata and contents (`dpkg-deb --info`, `dpkg-deb --contents`, and `app.asar` verification), uploads the `Camera-Recorder-Linux-DEB` workflow artifact (30-day retention), and attaches `Camera-Recorder_<version>_amd64.deb` directly to the published release.
+
+#### How to Publish a Release
+1. Push your latest code to GitHub (`git push origin main`).
+2. Open your repository's **Releases** page on GitHub.
+3. Click **Draft a new release**.
+4. Create a new semantic version tag, for example `v1.0.0`.
+5. Enter the release title and release description.
+6. Click **Publish release**.
+7. Wait for the **Release Linux Debian Package** GitHub Actions workflow to complete.
+8. Download `Camera-Recorder_1.0.0_amd64.deb` from the release assets (or from the `Camera-Recorder-Linux-DEB` workflow artifact) and install it on Ubuntu:
+   ```bash
+   sudo apt install ./Camera-Recorder_1.0.0_amd64.deb
+   ```
 
 ### Desktop Launcher Integration (`.desktop`)
 

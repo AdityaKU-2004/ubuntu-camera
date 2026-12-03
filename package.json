@@ -55,7 +55,7 @@
       "syncDesktopName": true
     },
     "deb": {
-      "artifactName": "Camera-Recorder-${version}-${arch}.${ext}",
+      "artifactName": "Camera-Recorder_${version}_${arch}.${ext}",
       "packageCategory": "video",
       "priority": "optional"
     }
