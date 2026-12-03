@@ -1,0 +1,212 @@
+name: CI Linux Build & Package
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux-deb:
+    name: Validate & Build Linux (.deb amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Linux packaging dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg fakeroot xz-utils
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Verify project structure and required scripts
+        run: |
+          set -euo pipefail
+          REQUIRED_FILES=(
+            "package.json"
+            "package-lock.json"
+            "vite.config.ts"
+            "electron/main.ts"
+            "electron/preload.ts"
+            "assets/Icon.png"
+            "build/icons/512x512.png"
+          )
+
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -e "$file" ]; then
+              echo "::error::Required project file or asset missing: $file"
+              exit 1
+            fi
+          done
+
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const requiredScripts = ["lint", "build", "build:electron", "package:deb"];
+            for (const script of requiredScripts) {
+              if (!pkg.scripts || !pkg.scripts[script]) {
+                console.error(`Missing required npm script in package.json: ${script}`);
+                process.exit(1);
+              }
+            }
+            if (!pkg.build || pkg.build.appId !== "com.camerarecorder.desktop") {
+              console.error("Invalid or missing build.appId in package.json");
+              process.exit(1);
+            }
+          '
+
+      - name: Read application version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          DEB_VERSION="${VERSION//-/\~}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "deb_version=$DEB_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Detected package.json version: $VERSION"
+
+      - name: Run TypeScript validation
+        run: npm run lint
+
+      - name: Build React/Vite frontend
+        run: |
+          set -euo pipefail
+          npx vite build
+          if [ ! -f "dist/index.html" ]; then
+            echo "::error::React/Vite build did not produce dist/index.html."
+            exit 1
+          fi
+          if grep -q "localhost:5173\|127\.0\.0\.1:5173" dist/index.html; then
+            echo "::error::Production dist/index.html unexpectedly references a Vite dev server URL."
+            exit 1
+          fi
+
+      - name: Build Electron application
+        run: |
+          set -euo pipefail
+          npm run build:electron
+          if [ ! -f "dist-electron/main.cjs" ] || [ ! -f "dist-electron/preload.cjs" ]; then
+            echo "::error::Electron build failed to generate dist-electron/main.cjs and dist-electron/preload.cjs."
+            exit 1
+          fi
+
+      - name: Package Linux Debian (.deb) installer
+        run: npm run package:deb -- --x64
+
+      - name: Locate and validate generated Debian package
+        id: validate
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+          EXPECTED_DEB_VERSION: ${{ steps.version.outputs.deb_version }}
+        run: |
+          set -euo pipefail
+          DEB_FILE="$(find release -maxdepth 1 -type f -name '*.deb' | head -n 1 || true)"
+
+          if [ -z "$DEB_FILE" ] || [ ! -f "$DEB_FILE" ]; then
+            echo "::error::No .deb file was generated in release/."
+            ls -la release/ 2>/dev/null || true
+            exit 1
+          fi
+
+          EXPECTED_FILE="release/Camera-Recorder_${EXPECTED_VERSION}_amd64.deb"
+          if [ "$DEB_FILE" != "$EXPECTED_FILE" ]; then
+            echo "::error::Generated .deb filename '$DEB_FILE' does not match expected '$EXPECTED_FILE'."
+            ls -la release/
+            exit 1
+          fi
+
+          if [ ! -s "$DEB_FILE" ]; then
+            echo "::error::Generated Debian package '$DEB_FILE' is empty (0 bytes)."
+            exit 1
+          fi
+
+          echo "=== Debian Package Metadata (dpkg-deb --info) ==="
+          dpkg-deb --info "$DEB_FILE"
+
+          echo "=== Debian Package Contents (dpkg-deb --contents) ==="
+          dpkg-deb --contents "$DEB_FILE"
+
+          PKG_NAME="$(dpkg-deb --field "$DEB_FILE" Package)"
+          PKG_ARCH="$(dpkg-deb --field "$DEB_FILE" Architecture)"
+          PKG_VERSION="$(dpkg-deb --field "$DEB_FILE" Version)"
+
+          if [ "$PKG_NAME" != "camera-recorder" ] || [ "$PKG_ARCH" != "amd64" ] || [ "$PKG_VERSION" != "$EXPECTED_DEB_VERSION" ]; then
+            echo "::error::Invalid Debian metadata (Package=$PKG_NAME, Arch=$PKG_ARCH, Version=$PKG_VERSION)."
+            exit 1
+          fi
+
+          DEB_CONTENTS="$(dpkg-deb --contents "$DEB_FILE")"
+          for required_deb_path in \
+            "/usr/share/applications/camera-recorder.desktop" \
+            "/usr/share/icons/hicolor/512x512/apps/camera-recorder.png" \
+            "/opt/Camera Recorder/camera-recorder" \
+            "/opt/Camera Recorder/resources/app.asar"; do
+            if ! grep -q "$required_deb_path" <<< "$DEB_CONTENTS"; then
+              echo "::error::Missing '$required_deb_path' in .deb package."
+              exit 1
+            fi
+          done
+
+          ASAR_CONTENTS="$(npx asar list release/linux-unpacked/resources/app.asar)"
+          for required_entry in "/dist/index.html" "/dist-electron/main.cjs" "/dist-electron/preload.cjs" "/build/icons/512x512.png"; do
+            if ! grep -q "$required_entry" <<< "$ASAR_CONTENTS"; then
+              echo "::error::Missing '$required_entry' inside packaged app.asar."
+              exit 1
+            fi
+          done
+
+          DEB_FILENAME="$(basename "$DEB_FILE")"
+          DEB_SIZE_HUMAN="$(du -h "$DEB_FILE" | cut -f1)"
+          DEB_SIZE_BYTES="$(wc -c < "$DEB_FILE" | tr -d ' ')"
+
+          echo "deb_path=$DEB_FILE" >> "$GITHUB_OUTPUT"
+          echo "deb_filename=$DEB_FILENAME" >> "$GITHUB_OUTPUT"
+          echo "deb_size=${DEB_SIZE_HUMAN} (${DEB_SIZE_BYTES} bytes)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Debian package as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Camera-Recorder-Linux-DEB
+          path: ${{ steps.validate.outputs.deb_path }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Write CI build summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DEB_FILENAME: ${{ steps.validate.outputs.deb_filename }}
+          DEB_SIZE: ${{ steps.validate.outputs.deb_size }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "## Camera Recorder – Commit CI Build"
+            echo ""
+            echo "| Field | Value |"
+            echo "|:---|:---|"
+            echo "| **Application Name** | Camera Recorder |"
+            echo "| **Commit** | \`${COMMIT_SHA}\` |"
+            echo "| **Version** | \`${VERSION}\` |"
+            echo "| **Platform / Arch** | Ubuntu / Linux \`amd64\` |"
+            echo "| **Generated File** | \`${DEB_FILENAME}\` |"
+            echo "| **Package Size** | \`${DEB_SIZE}\` |"
+            echo "| **Build Status** | Successful |"
+          } >> "$GITHUB_STEP_SUMMARY"

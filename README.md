@@ -147,6 +147,7 @@ To protect user privacy and system security, the Electron architecture adheres t
 ```text
 ├── .github/
 │   └── workflows/
+│       ├── ci-linux.yml              # 🧪 Automatic CI Build & .deb Artifact on Every Commit/PR
 │       └── release-linux.yml         # 🚀 Automated Linux .deb Release CI/CD Pipeline
 │
 ├── assets/                           # 🎨 Application Assets & Icons
@@ -300,8 +301,9 @@ Install with `apt`:
 sudo apt install ./Camera-Recorder_1.0.0_amd64.deb
 ```
 
-### Automated GitHub Releases (CI/CD)
-Publishing a GitHub Release automatically triggers `.github/workflows/release-linux.yml`, which builds the React + Electron application, generates the Linux `amd64` `.deb` installer, validates its metadata and contents (`dpkg-deb --info`, `dpkg-deb --contents`, and `app.asar` verification), uploads the `Camera-Recorder-Linux-DEB` workflow artifact (30-day retention), and attaches `Camera-Recorder_<version>_amd64.deb` directly to the published release.
+### Automated CI & GitHub Releases (CI/CD)
+- **On Every Commit / PR (`.github/workflows/ci-linux.yml`)**: Automatically starts when a new commit is pushed to any branch (or on pull requests), validates TypeScript, builds React + Electron, packages and validates the `.deb`, and uploads `Camera-Recorder-Linux-DEB` as a workflow artifact.
+- **On Published Release (`.github/workflows/release-linux.yml`)**: Automatically builds the React + Electron application, generates the Linux `amd64` `.deb` installer, validates its metadata and contents (`dpkg-deb --info`, `dpkg-deb --contents`, and `app.asar` verification), uploads the `Camera-Recorder-Linux-DEB` workflow artifact (30-day retention), and attaches `Camera-Recorder_<version>_amd64.deb` directly to the published release.
 
 #### How to Publish a Release
 1. Push your latest code to GitHub (`git push origin main`).
