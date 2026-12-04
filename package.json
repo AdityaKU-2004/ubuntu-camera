@@ -33,7 +33,8 @@
       "dist/**/*",
       "dist-electron/**/*",
       "assets/**/*",
-      "build/icons/**/*"
+      "build/icons/**/*",
+      "package.json"
     ],
     "icon": "build/icons",
     "linux": {

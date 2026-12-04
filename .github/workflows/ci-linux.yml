@@ -38,6 +38,15 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Print toolchain versions
+        run: |
+          set -euo pipefail
+          echo "Node.js version: $(node -v)"
+          echo "npm version: $(npm -v)"
+          echo "Electron version: $(node -p "require('./node_modules/electron/package.json').version")"
+          echo "electron-builder version: $(node -p "require('./node_modules/electron-builder/package.json').version")"
+          echo "esbuild version: $(node -p "require('./node_modules/esbuild/package.json').version")"
+
       - name: Generate and verify Linux application icons
         run: |
           set -euo pipefail
@@ -145,6 +154,9 @@ jobs:
             echo "::error::Production dist/index.html unexpectedly references a Vite dev server URL."
             exit 1
           fi
+          echo "=== dist/ contents ==="
+          ls -la dist/
+          ls -la dist/assets/
 
       - name: Build Electron application
         run: |
@@ -154,8 +166,12 @@ jobs:
             echo "::error::Electron build failed to generate dist-electron/main.cjs and dist-electron/preload.cjs."
             exit 1
           fi
+          echo "=== dist-electron/ contents ==="
+          ls -la dist-electron/
 
       - name: Package Linux Debian (.deb) installer
+        env:
+          DEBUG: electron-builder
         run: npm run package:deb -- --x64
 
       - name: Locate and validate generated Debian package
@@ -165,11 +181,16 @@ jobs:
           EXPECTED_DEB_VERSION: ${{ steps.version.outputs.deb_version }}
         run: |
           set -euo pipefail
-          DEB_FILE="$(find release -maxdepth 1 -type f -name '*.deb' | head -n 1 || true)"
+          if [ ! -d "release" ]; then
+            echo "::error::Packaging output directory 'release/' does not exist."
+            exit 1
+          fi
+
+          DEB_FILE="$(find release -maxdepth 1 -type f -name '*.deb' | head -n 1)"
 
           if [ -z "$DEB_FILE" ] || [ ! -f "$DEB_FILE" ]; then
             echo "::error::No .deb file was generated in release/."
-            ls -la release/ 2>/dev/null || true
+            ls -la release/
             exit 1
           fi
 
@@ -212,8 +233,12 @@ jobs:
             fi
           done
 
-          ASAR_CONTENTS="$(npx asar list release/linux-unpacked/resources/app.asar)"
-          for required_entry in "/dist/index.html" "/dist-electron/main.cjs" "/dist-electron/preload.cjs" "/build/icons/512x512.png"; do
+          if [ ! -x "./node_modules/.bin/asar" ]; then
+            echo "::error::Expected local asar CLI at ./node_modules/.bin/asar"
+            exit 1
+          fi
+          ASAR_CONTENTS="$(./node_modules/.bin/asar list release/linux-unpacked/resources/app.asar)"
+          for required_entry in "/dist/index.html" "/dist-electron/main.cjs" "/dist-electron/preload.cjs" "/build/icons/512x512.png" "/package.json" "/node_modules/"; do
             if ! grep -q "$required_entry" <<< "$ASAR_CONTENTS"; then
               echo "::error::Missing '$required_entry' inside packaged app.asar."
               exit 1
@@ -256,3 +281,46 @@ jobs:
             echo "| **Package Size** | \`${DEB_SIZE}\` |"
             echo "| **Build Status** | Successful |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          set -euo pipefail
+          echo "=== Failure Diagnostics ==="
+          echo "Node.js version: $(node -v)"
+          echo "npm version: $(npm -v)"
+          if [ -f "node_modules/electron/package.json" ]; then
+            echo "Electron version: $(node -p "require('./node_modules/electron/package.json').version")"
+          fi
+          if [ -f "node_modules/electron-builder/package.json" ]; then
+            echo "electron-builder version: $(node -p "require('./node_modules/electron-builder/package.json').version")"
+          fi
+          if [ -f "node_modules/esbuild/package.json" ]; then
+            echo "esbuild version: $(node -p "require('./node_modules/esbuild/package.json').version")"
+          fi
+          echo "=== Workspace Root ==="
+          ls -la
+          if [ -d "dist" ]; then
+            echo "=== dist/ ==="
+            ls -la dist/
+          else
+            echo "dist/ directory does not exist"
+          fi
+          if [ -d "dist-electron" ]; then
+            echo "=== dist-electron/ ==="
+            ls -la dist-electron/
+          else
+            echo "dist-electron/ directory does not exist"
+          fi
+          if [ -d "build/icons" ]; then
+            echo "=== build/icons/ ==="
+            ls -la build/icons/
+          else
+            echo "build/icons/ directory does not exist"
+          fi
+          if [ -d "release" ]; then
+            echo "=== release/ ==="
+            ls -la release/
+          else
+            echo "release/ directory does not exist"
+          fi
