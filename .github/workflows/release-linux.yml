@@ -193,7 +193,7 @@ jobs:
       - name: Package Linux Debian (.deb) installer
         env:
           DEBUG: electron-builder
-        run: npm run package:deb -- --x64
+        run: npm run package:deb
 
       - name: Locate and validate generated Debian package
         id: validate
@@ -206,6 +206,8 @@ jobs:
             echo "::error::Packaging output directory 'release/' does not exist."
             exit 1
           fi
+
+          ls -lh release/*.deb
 
           DEB_FILE="$(find release -maxdepth 1 -type f -name '*.deb' | head -n 1)"
 
@@ -314,8 +316,8 @@ jobs:
       - name: Attach Debian package to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          files: ${{ steps.validate.outputs.deb_path }}
+          tag_name: ${{ github.event.release.tag_name }}
+          files: release/*.deb
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
